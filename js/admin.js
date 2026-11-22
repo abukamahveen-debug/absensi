@@ -2,7 +2,7 @@
   'use strict';
   var C = window.CONFIG, $ = function (s, r) { return (r || document).querySelector(s); };
   var sb = null;
-  var S = { tab: 'tukang', tukang: [], proyek: [], usaha: { nama_usaha: 'PT. Ecolum Pandu Aluvia', alamat_usaha: '' }, f: null, gajiMulai: null, slipCache: [] };
+  var S = { tab: 'tukang', tukang: [], proyek: [], usaha: { nama_usaha: 'PT. Ecolum Pandu Aluvia', alamat_usaha: '' }, f: null, g: null, slipCache: [] };
   var TABS = [['tukang', 'Data Tukang'], ['proyek', 'Data Proyek'], ['absensi', 'Absensi'], ['lembur', 'Lembur'], ['gaji', 'Slip Gaji'], ['laporan', 'Laporan Absensi']];
 
   /* ---------- util ---------- */
@@ -189,25 +189,35 @@
   }
 
   /* ================= SLIP GAJI ================= */
+  function jumatSetelah(d) { var w = parse(d).getDay(); return addDays(d, w === 5 ? 7 : (5 - w + 7) % 7); }
+  function selisihHari(a, b) { return Math.round((parse(b) - parse(a)) / 86400000); }
   function pGaji() {
-    if (!S.gajiMulai) S.gajiMulai = periodeStart(todayStr());
-    var m = S.gajiMulai, a = addDays(m, 6);
-    Promise.all([
-      sb.from('periode_gaji').select('*').eq('tanggal_mulai', m).maybeSingle(),
-      sb.from('absensi').select('tukang_id,tanggal,kegiatan,proyek(nama)').gte('tanggal', m).lte('tanggal', a).order('tanggal'),
-      sb.from('lembur').select('tukang_id,tanggal,jam,kegiatan,proyek(nama)').gte('tanggal', m).lte('tanggal', a).order('tanggal'),
-    ]).then(function (r) {
-      var per = ok(r[0]), abs = ok(r[1]), lem = ok(r[2]);
-      var head = '<div class="bar"><div class="grow"><h2>Slip Gaji</h2><p class="muted small">Periode Jumat–Kamis, dibayar Jumat berikutnya.</p></div></div>' +
-        '<div class="bar"><button class="btn" data-a="per-prev">‹ Sebelumnya</button>' +
-        '<label class="field"><span>Periode (pilih tanggal di dalamnya)</span><input type="date" id="g-tgl" value="' + m + '"></label>' +
-        '<button class="btn" data-a="per-next">Berikutnya ›</button></div>' +
-        '<div class="card" style="margin-bottom:16px"><b>' + fmt(m) + ' – ' + fmt(a) + '</b><br><span class="muted small">Dibayar ' + fmt(addDays(m, 7)) + ' · Status: ' +
-        (per ? '<span class="pill ' + (per.status === 'final' ? '' : 'warn') + '">' + per.status + '</span>' : '<span class="pill warn">belum dihitung</span>') + '</span></div>';
-      var act = '<div class="bar">' + (!per || per.status === 'terbuka' ? '<button class="btn btn-primary" data-a="hitung">' + (per ? 'Hitung ulang slip' : 'Hitung slip') + '</button>' : '') +
-        (per && per.status === 'terbuka' ? '<button class="btn" data-a="finalkan" data-id="' + per.id + '">Finalkan periode</button>' : '') +
+    if (!S.g) { var m0 = periodeStart(todayStr()); S.g = { dari: m0, sampai: addDays(m0, 6), bayar: addDays(m0, 7), manual: false }; }
+    var g = S.g, salah = g.sampai < g.dari ? 'Tanggal sampai tidak boleh sebelum tanggal dari.' : (selisihHari(g.dari, g.sampai) > 31 ? 'Rentang maksimal 31 hari.' : '');
+    var rentang = salah ? Promise.resolve([null, [], [], []]) : Promise.all([
+      sb.from('periode_gaji').select('*').eq('tanggal_mulai', g.dari).eq('tanggal_selesai', g.sampai).maybeSingle(),
+      sb.from('absensi').select('tukang_id,tanggal,kegiatan,proyek(nama)').gte('tanggal', g.dari).lte('tanggal', g.sampai).order('tanggal'),
+      sb.from('lembur').select('tukang_id,tanggal,jam,kegiatan,proyek(nama)').gte('tanggal', g.dari).lte('tanggal', g.sampai).order('tanggal'),
+    ]);
+    Promise.all([rentang, sb.from('periode_gaji').select('id,tanggal_mulai,tanggal_selesai,tanggal_bayar,status').order('tanggal_mulai', { ascending: false }).limit(8)]).then(function (rr) {
+      var r = rr[0], daftar = ok(rr[1]) || [];
+      var per = salah ? null : ok(r[0]), abs = salah ? [] : ok(r[1]), lem = salah ? [] : ok(r[2]);
+      if (per && !g.manual) g.bayar = per.tanggal_bayar;
+      var tersimpan = daftar.length ? '<div class="bar"><span class="muted small">Periode tersimpan:</span>' + daftar.map(function (p) {
+        return '<button class="btn btn-sm" data-a="pilih-per" data-d="' + p.tanggal_mulai + '" data-s="' + p.tanggal_selesai + '" data-b="' + p.tanggal_bayar + '">' + fmtS(p.tanggal_mulai) + ' – ' + fmtS(p.tanggal_selesai) + (p.status === 'final' ? ' ✓' : '') + '</button>';
+      }).join('') + '</div>' : '';
+      var head = '<div class="bar"><div class="grow"><h2>Slip Gaji</h2><p class="muted small">Pilih rentang tanggal bebas (misalnya termasuk Sabtu dan Minggu). Tanggal bayar bawaan: Jumat setelah tanggal sampai.</p></div></div>' + tersimpan +
+        '<div class="bar"><label class="field"><span>Dari tanggal</span><input type="date" id="g-dari" value="' + g.dari + '"></label>' +
+        '<label class="field"><span>Sampai tanggal</span><input type="date" id="g-sampai" value="' + g.sampai + '"></label>' +
+        '<label class="field"><span>Tanggal bayar</span><input type="date" id="g-bayar" value="' + g.bayar + '"></label></div>' +
+        (salah ? '<p class="alert alert-bad">' + salah + '</p>' :
+        '<div class="card" style="margin-bottom:16px"><b>' + fmt(g.dari) + ' – ' + fmt(g.sampai) + '</b> <span class="muted small">(' + (selisihHari(g.dari, g.sampai) + 1) + ' hari)</span><br><span class="muted small">Dibayar ' + fmt(g.bayar) + ' · Status: ' +
+        (per ? '<span class="pill ' + (per.status === 'final' ? '' : 'warn') + '">' + per.status + '</span>' : '<span class="pill warn">belum dihitung</span>') + '</span></div>');
+      var act = salah ? '' : '<div class="bar">' + (!per || per.status === 'terbuka' ? '<button class="btn btn-primary" data-a="hitung">' + (per ? 'Hitung ulang slip' : 'Hitung slip') + '</button>' : '') +
+        (per && per.status === 'terbuka' ? '<button class="btn" data-a="finalkan" data-id="' + per.id + '">Finalkan periode</button><button class="btn btn-danger" data-a="hapus-periode" data-id="' + per.id + '">Hapus periode</button>' : '') +
         (per && per.status === 'final' ? '<button class="btn" data-a="buka" data-id="' + per.id + '">Buka kembali</button>' : '') + '</div>';
-      if (!per) { $('#page').innerHTML = head + act + '<p class="muted">Tekan “Hitung slip” untuk membuat slip dari data absensi dan lembur periode ini.</p>'; return; }
+      if (salah) { $('#page').innerHTML = head; return; }
+      if (!per) { $('#page').innerHTML = head + act + '<p class="muted">Tekan “Hitung slip” untuk membuat slip dari data absensi dan lembur pada rentang ini.</p>'; return; }
       return sb.from('slip_gaji').select('*').eq('periode_id', per.id).order('nama_tukang').then(function (r2) {
         var slips = ok(r2); S.slipCache = { per: per, slips: slips, abs: abs, lem: lem };
         var total = slips.reduce(function (a, s) { return a + +s.total_dibayar; }, 0);
@@ -317,9 +327,9 @@
       case 'hapus-lembur': if (confirm('Hapus data lembur ini?')) sb.from('lembur').delete().eq('id', id).then(function (r) { if (r.error) throw r.error; toast('Dihapus'); go('lembur'); }).catch(fail); break;
       case 'edit-lembur': dialog({ title: 'Ubah lembur', body: '<label class="field"><span>Jam lembur</span><input name="jam" type="number" min="0.5" max="12" step="0.5" value="' + b.dataset.jam + '" required></label><label class="field"><span>Kegiatan</span><textarea name="kegiatan" rows="2" maxlength="200">' + esc(b.dataset.keg || '') + '</textarea></label>',
         submit: function (fd) { return sb.from('lembur').update({ jam: +fd.get('jam'), kegiatan: String(fd.get('kegiatan')).trim() }).eq('id', id).then(function (r) { if (r.error) throw r.error; toast('Tersimpan'); go('lembur'); }); } }); break;
-      case 'per-prev': S.gajiMulai = addDays(S.gajiMulai, -7); go('gaji'); break;
-      case 'per-next': S.gajiMulai = addDays(S.gajiMulai, 7); go('gaji'); break;
-      case 'hitung': b.disabled = true; sb.rpc('admin_buat_slip', { p_mulai: S.gajiMulai }).then(function (r) { ok(r); toast('Slip dihitung'); go('gaji'); }).catch(function (x) { b.disabled = false; fail(x); }); break;
+      case 'pilih-per': S.g = { dari: b.dataset.d, sampai: b.dataset.s, bayar: b.dataset.b, manual: false }; go('gaji'); break;
+      case 'hitung': b.disabled = true; sb.rpc('admin_buat_slip', { p_mulai: S.g.dari, p_selesai: S.g.sampai, p_bayar: S.g.bayar }).then(function (r) { ok(r); S.g.manual = false; toast('Slip dihitung'); go('gaji'); }).catch(function (x) { b.disabled = false; fail(x); }); break;
+      case 'hapus-periode': if (confirm('Hapus periode ini beserta slipnya? Data absensi dan lembur tidak terhapus.')) sb.from('periode_gaji').delete().eq('id', id).then(function (r) { if (r.error) throw r.error; toast('Periode dihapus'); go('gaji'); }).catch(fail); break;
       case 'finalkan': if (confirm('Finalkan periode ini? Absensi dan lembur di periode ini akan terkunci.')) sb.rpc('admin_status_periode', { p_id: +id, p_status: 'final' }).then(function (r) { ok(r); toast('Periode final'); go('gaji'); }).catch(fail); break;
       case 'buka': if (confirm('Buka kembali periode ini untuk diedit?')) sb.rpc('admin_status_periode', { p_id: +id, p_status: 'terbuka' }).then(function (r) { ok(r); go('gaji'); }).catch(fail); break;
       case 'edit-slip':
@@ -343,7 +353,14 @@
   document.addEventListener('change', function (e) {
     var id = e.target.id;
     if (/^f-(dari|sampai|tukang|proyek)$/.test(id)) { bacaFilter(); go(S.tab); }
-    if (id === 'g-tgl' && e.target.value) { S.gajiMulai = periodeStart(e.target.value); go('gaji'); }
+    if (/^g-(dari|sampai|bayar)$/.test(id) && e.target.value) {
+      var g = S.g, v = e.target.value;
+      if (id === 'g-dari') { g.dari = v; if (g.sampai < v) g.sampai = v; }
+      if (id === 'g-sampai') g.sampai = v;
+      if (id === 'g-bayar') { g.bayar = v; g.manual = true; }
+      else if (!g.manual) g.bayar = jumatSetelah(g.sampai);
+      go('gaji');
+    }
   });
   function autoTarif(f) {
     var g = f.querySelector('[name=gaji]'), t = f.querySelector('[name=tarif]'), manual = false;
