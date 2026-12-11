@@ -155,7 +155,7 @@
       var d = ok(r), hari = {}; d.forEach(function (x) { hari[x.tukang_id + '|' + x.tanggal] = 1; });
       $('#hasil').innerHTML = '<div class="sum"><div class="card"><b>' + d.length + '</b><span>catatan masuk</span></div><div class="card"><b>' + Object.keys(hari).length + '</b><span>hari kerja (gaji)</span></div></div>' +
         '<div class="tbl-wrap"><table><thead><tr><th>Tanggal</th><th>Tukang</th><th>Proyek</th><th>Kegiatan</th><th></th></tr></thead><tbody>' +
-        (d.map(function (x) { return '<tr><td>' + fmt(x.tanggal) + '</td><td>' + esc(x.tukang && x.tukang.nama) + '</td><td>' + esc(x.proyek && x.proyek.nama) + '</td><td style="white-space:normal;min-width:200px">' + esc(x.kegiatan) + '</td><td class="acts"><button class="btn btn-danger btn-sm" data-a="hapus-absensi" data-id="' + x.id + '">Hapus</button></td></tr>'; }).join('') || '<tr><td colspan="5" class="center muted" style="padding:28px">Tidak ada data</td></tr>') + '</tbody></table></div>';
+        (d.map(function (x) { return '<tr><td>' + fmt(x.tanggal) + '</td><td>' + esc(x.tukang && x.tukang.nama) + '</td><td>' + esc(x.proyek && x.proyek.nama) + '</td><td style="white-space:normal;min-width:200px">' + esc(x.kegiatan) + '</td><td class="acts"><button class="btn btn-sm" data-a="edit-absensi" data-id="' + x.id + '" data-tid="' + x.tukang_id + '" data-tnama="' + esc(x.tukang && x.tukang.nama) + '" data-tgl="' + x.tanggal + '" data-pid="' + x.proyek_id + '" data-pnama="' + esc(x.proyek && x.proyek.nama) + '" data-keg="' + esc(x.kegiatan) + '">Edit</button><button class="btn btn-danger btn-sm" data-a="hapus-absensi" data-id="' + x.id + '">Hapus</button></td></tr>'; }).join('') || '<tr><td colspan="5" class="center muted" style="padding:28px">Tidak ada data</td></tr>') + '</tbody></table></div>';
     }).catch(fail);
   }
   function formTambah(tabel) {
@@ -174,6 +174,35 @@
       var q = tabel === 'lembur' ? sb.from('lembur').upsert(v, { onConflict: 'tukang_id,tanggal,proyek_id' }) : sb.from('absensi').insert(v);
       return q.then(function (r) { if (r.error) throw new Error(r.error.code === '23505' ? 'Data sudah ada' : r.error.message); toast('Tersimpan'); go(tabel); });
     };
+  }
+
+  // admin mengoreksi catatan masuk: tukang, tanggal, proyek, kegiatan. Lembur di hari/proyek yang sama ikut dipindahkan.
+  function editAbsensi(d) {
+    var tk = S.tukang.slice(); if (!tk.some(function (t) { return String(t.id) === d.tid; })) tk.push({ id: +d.tid, nama: d.tnama + ' (nonaktif)' });
+    var pr = S.proyek.filter(function (p) { return p.aktif || String(p.id) === d.pid; });
+    dialog({ title: 'Edit absensi', ok: 'Simpan perubahan',
+      body: '<label class="field"><span>Tukang</span><select name="tukang" required>' + selOpts(tk, d.tid) + '</select></label>' +
+        '<label class="field"><span>Tanggal</span><input type="date" name="tanggal" value="' + d.tgl + '" required></label>' +
+        '<label class="field"><span>Proyek</span><select name="proyek" required>' + selOpts(pr, d.pid) + '</select></label>' +
+        '<label class="field"><span>Kegiatan</span><textarea name="kegiatan" rows="3" maxlength="200">' + esc(d.keg || '') + '</textarea></label>',
+      submit: function (fd) {
+        var baru = { tukang_id: +fd.get('tukang'), tanggal: fd.get('tanggal'), proyek_id: +fd.get('proyek'), kegiatan: String(fd.get('kegiatan')).trim() };
+        if (!baru.tukang_id || !baru.tanggal || !baru.proyek_id) throw new Error('Lengkapi semua isian');
+        var lama = { tukang_id: +d.tid, tanggal: d.tgl, proyek_id: +d.pid };
+        var berubah = baru.tukang_id !== lama.tukang_id || baru.tanggal !== lama.tanggal || baru.proyek_id !== lama.proyek_id;
+        return sb.from('absensi').update(baru).eq('id', d.id).then(function (r) {
+          if (r.error) throw new Error(r.error.code === '23505' ? 'Tukang ini sudah punya absensi di proyek dan tanggal tersebut' : r.error.message);
+          if (!berubah) return;
+          // pindahkan lembur yang melekat pada absensi ini
+          return sb.from('lembur').update({ tukang_id: baru.tukang_id, tanggal: baru.tanggal, proyek_id: baru.proyek_id })
+            .eq('tukang_id', lama.tukang_id).eq('tanggal', lama.tanggal).eq('proyek_id', lama.proyek_id).then(function (r2) {
+              if (!r2.error) return;
+              return sb.from('absensi').update({ tukang_id: lama.tukang_id, tanggal: lama.tanggal, proyek_id: lama.proyek_id, kegiatan: d.keg || '' }).eq('id', d.id).then(function () {
+                throw new Error('Lembur tidak bisa dipindahkan (' + r2.error.message + '). Perubahan dibatalkan.');
+              });
+            });
+        }).then(function () { toast('Absensi diperbarui'); go('absensi'); });
+      } });
   }
 
   /* ================= LEMBUR ================= */
@@ -423,6 +452,7 @@
       case 'hapus-proyek': t = S.proyek.filter(function (p) { return String(p.id) === id; })[0]; hapusDenganFallback('proyek', id, 'proyek ' + t.nama, true); break;
       case 'tambah-absensi': dialog({ title: 'Tambah absensi', body: formTambah('absensi'), submit: simpanBaru('absensi') }); break;
       case 'tambah-lembur': dialog({ title: 'Tambah / ganti lembur', body: formTambah('lembur'), submit: simpanBaru('lembur') }); break;
+      case 'edit-absensi': editAbsensi(b.dataset); break;
       case 'hapus-absensi': if (confirm('Hapus catatan masuk ini?')) sb.from('absensi').delete().eq('id', id).then(function (r) { if (r.error) throw r.error; toast('Dihapus'); go('absensi'); }).catch(fail); break;
       case 'hapus-lembur': if (confirm('Hapus data lembur ini?')) sb.from('lembur').delete().eq('id', id).then(function (r) { if (r.error) throw r.error; toast('Dihapus'); go('lembur'); }).catch(fail); break;
       case 'edit-lembur': dialog({ title: 'Ubah lembur', body: '<label class="field"><span>Jam lembur</span><input name="jam" type="number" min="0.5" max="12" step="0.5" value="' + b.dataset.jam + '" required></label><label class="field"><span>Kegiatan</span><textarea name="kegiatan" rows="2" maxlength="200">' + esc(b.dataset.keg || '') + '</textarea></label>',
