@@ -315,9 +315,19 @@
     $('#page').innerHTML = '<div class="bar"><div class="grow"><h2>Rekap Proyek</h2><p class="muted small">Hitung berapa tukang dan berapa upah yang dihabiskan sebuah proyek pada rentang tanggal tertentu. Kosongkan nama proyek untuk melihat semua proyek.</p></div></div>' +
       '<div class="bar"><label class="field"><span>Dari tanggal</span><input type="date" id="r-dari" value="' + r.dari + '"></label>' +
       '<label class="field"><span>Sampai tanggal</span><input type="date" id="r-sampai" value="' + r.sampai + '"></label>' +
-      '<label class="field grow" style="min-width:220px"><span>Cari proyek</span><input type="text" id="r-q" autocomplete="off" spellcheck="false" placeholder="Ketik nama proyek (kosong = semua)" value="' + esc(r.q) + '"></label>' +
+      '<div class="field grow" style="min-width:220px;position:relative"><span>Cari proyek</span><input type="text" id="r-q" autocomplete="off" spellcheck="false" placeholder="Ketik nama proyek (kosong = semua)" value="' + esc(r.q) + '">' +
+      '<div id="r-sugg" style="display:none;position:absolute;left:0;right:0;top:100%;margin-top:4px;background:#fff;border:1.5px solid var(--line);border-radius:12px;box-shadow:var(--shadow);max-height:270px;overflow:auto;z-index:20"></div></div>' +
       '<button class="btn btn-primary" data-a="rekap-hitung" style="min-height:42px">Hitung rekap</button></div><div id="hasil"></div>';
     if (r.ran) hitungRekap();
+  }
+  function renderSugg(tampil) {
+    var box = $('#r-sugg'), inp = $('#r-q'); if (!box || !inp) return;
+    if (!tampil) { box.style.display = 'none'; return; }
+    var q = inp.value.trim().toLowerCase();
+    var h = S.proyek.filter(function (p) { return !q || p.nama.toLowerCase().indexOf(q) >= 0; }).slice(0, 10);
+    var st = 'display:block;width:100%;text-align:left;padding:12px 14px;border:0;border-bottom:1px solid var(--line);background:#fff;cursor:pointer;font-weight:500';
+    box.innerHTML = h.length ? h.map(function (p) { return '<button type="button" data-a="rekap-pilih" data-nama="' + esc(p.nama) + '" style="' + st + '">' + esc(p.nama) + (p.aktif ? '' : ' <span class="muted small">(nonaktif)</span>') + '</button>'; }).join('') : '<div class="muted small" style="padding:12px 14px">Proyek tidak ditemukan di data proyek</div>';
+    box.style.display = 'block';
   }
   function hitungRekap() {
     var r = S.rk, box = $('#hasil');
@@ -439,14 +449,18 @@
       }
       case 'rekap-hitung':
         S.rk.dari = $('#r-dari').value || S.rk.dari; S.rk.sampai = $('#r-sampai').value || S.rk.sampai; S.rk.q = $('#r-q').value; S.rk.ran = true; hitungRekap(); break;
+      case 'rekap-pilih': $('#r-q').value = b.dataset.nama; renderSugg(false); break;
       case 'rekap-detail': S.rk.q = b.dataset.nama; $('#r-q').value = b.dataset.nama; hitungRekap(); window.scrollTo(0, 0); break;
       case 'cetak-rekap-proyek': if (S.rekapHtml) cetak(S.rekapHtml, false); break;
       case 'cetak-laporan': if (S.laporanHtml) cetak(S.laporanHtml, true); break;
     }
   });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && e.target.id === 'r-q') { e.preventDefault(); var t = document.querySelector('[data-a=rekap-hitung]'); if (t) t.click(); }
+    if (e.key === 'Enter' && e.target.id === 'r-q') { e.preventDefault(); renderSugg(false); var t = document.querySelector('[data-a=rekap-hitung]'); if (t) t.click(); }
   });
+  document.addEventListener('input', function (e) { if (e.target.id === 'r-q') renderSugg(true); });
+  document.addEventListener('focusin', function (e) { if (e.target.id === 'r-q') renderSugg(true); });
+  document.addEventListener('click', function (e) { if (!e.target.closest('#r-sugg') && e.target.id !== 'r-q') renderSugg(false); });
   document.addEventListener('change', function (e) {
     var id = e.target.id;
     if (/^f-(dari|sampai|tukang|proyek)$/.test(id)) { bacaFilter(); go(S.tab); }
