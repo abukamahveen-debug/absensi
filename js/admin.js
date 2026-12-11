@@ -2,8 +2,8 @@
   'use strict';
   var C = window.CONFIG, $ = function (s, r) { return (r || document).querySelector(s); };
   var sb = null;
-  var S = { tab: 'tukang', tukang: [], proyek: [], usaha: { nama_usaha: 'PT. Ecolum Pandu Aluvia', alamat_usaha: '' }, f: null, g: null, slipCache: [] };
-  var TABS = [['tukang', 'Data Tukang'], ['proyek', 'Data Proyek'], ['absensi', 'Absensi'], ['lembur', 'Lembur'], ['gaji', 'Slip Gaji'], ['laporan', 'Laporan Absensi']];
+  var S = { tab: 'tukang', tukang: [], proyek: [], usaha: { nama_usaha: 'PT. Ecolum Pandu Aluvia', alamat_usaha: '' }, f: null, g: null, rk: null, slipCache: [] };
+  var TABS = [['tukang', 'Data Tukang'], ['proyek', 'Data Proyek'], ['absensi', 'Absensi'], ['lembur', 'Lembur'], ['gaji', 'Slip Gaji'], ['laporan', 'Laporan Absensi'], ['rekap', 'Rekap Proyek']];
 
   /* ---------- util ---------- */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -58,7 +58,7 @@
   }
   function go(tab, silent) {
     S.tab = tab; nav(); if (!silent) loading();
-    var fn = { tukang: pTukang, proyek: pProyek, absensi: pAbsensi, lembur: pLembur, gaji: pGaji, laporan: pLaporan }[tab];
+    var fn = { tukang: pTukang, proyek: pProyek, absensi: pAbsensi, lembur: pLembur, gaji: pGaji, laporan: pLaporan, rekap: pRekap }[tab];
     muatDasar().then(fn).catch(fail);
   }
 
@@ -296,6 +296,85 @@
     }).catch(fail);
   }
 
+  /* ================= REKAP PROYEK ================= */
+  // ambil semua baris (PostgREST membatasi 1000 baris per permintaan)
+  function semua(mk) {
+    var hasil = [];
+    function ambil(dari) {
+      return mk().range(dari, dari + 999).then(function (r) {
+        var d = ok(r) || []; hasil = hasil.concat(d);
+        return d.length === 1000 ? ambil(dari + 1000) : hasil;
+      });
+    }
+    return ambil(0);
+  }
+  function hr(n) { return String(+(+n).toFixed(2)).replace('.', ','); }
+  function pRekap() {
+    if (!S.rk) { var h = todayStr(); S.rk = { dari: h.slice(0, 8) + '01', sampai: h, q: '', ran: false }; }
+    var r = S.rk;
+    $('#page').innerHTML = '<div class="bar"><div class="grow"><h2>Rekap Proyek</h2><p class="muted small">Hitung berapa tukang dan berapa upah yang dihabiskan sebuah proyek pada rentang tanggal tertentu. Kosongkan nama proyek untuk melihat semua proyek.</p></div></div>' +
+      '<div class="bar"><label class="field"><span>Dari tanggal</span><input type="date" id="r-dari" value="' + r.dari + '"></label>' +
+      '<label class="field"><span>Sampai tanggal</span><input type="date" id="r-sampai" value="' + r.sampai + '"></label>' +
+      '<label class="field grow" style="min-width:220px"><span>Cari proyek</span><input type="search" id="r-q" list="r-list" autocomplete="off" placeholder="Ketik nama proyek (kosong = semua)" value="' + esc(r.q) + '"></label>' +
+      '<datalist id="r-list">' + S.proyek.map(function (p) { return '<option value="' + esc(p.nama) + '">'; }).join('') + '</datalist>' +
+      '<button class="btn btn-primary" data-a="rekap-hitung" style="min-height:42px">Hitung rekap</button></div><div id="hasil"></div>';
+    if (r.ran) hitungRekap();
+  }
+  function hitungRekap() {
+    var r = S.rk, box = $('#hasil');
+    if (r.sampai < r.dari) { box.innerHTML = '<p class="alert alert-bad">Tanggal sampai tidak boleh sebelum tanggal dari.</p>'; return; }
+    box.innerHTML = '<p class="muted center" style="padding:30px"><span class="spinner spinner-dark"></span></p>';
+    var q = r.q.trim().toLowerCase();
+    Promise.all([
+      semua(function () { return sb.from('absensi').select('id,tukang_id,tanggal,proyek_id').gte('tanggal', r.dari).lte('tanggal', r.sampai).order('id'); }),
+      semua(function () { return sb.from('lembur').select('id,tukang_id,tanggal,proyek_id,jam').gte('tanggal', r.dari).lte('tanggal', r.sampai).order('id'); }),
+      semua(function () { return sb.from('tukang').select('id,nama,jabatan,gaji_harian,tarif_lembur').order('id'); })
+    ]).then(function (x) {
+      var abs = x[0], lem = x[1], tk = {};
+      x[2].forEach(function (t) { tk[t.id] = t; });
+      // jika tukang bekerja di >1 proyek pada hari yang sama, gaji harian dibagi rata antar proyek
+      var jmlProyek = {};
+      abs.forEach(function (a) { var k = a.tukang_id + '|' + a.tanggal; (jmlProyek[k] = jmlProyek[k] || {})[a.proyek_id] = 1; });
+      var P = {};
+      function ent(pid, tid) { var p = P[pid] = P[pid] || {}; return p[tid] = p[tid] || { hari: 0, jam: 0 }; }
+      abs.forEach(function (a) { ent(a.proyek_id, a.tukang_id).hari += 1 / Object.keys(jmlProyek[a.tukang_id + '|' + a.tanggal]).length; });
+      lem.forEach(function (l) { ent(l.proyek_id, l.tukang_id).jam += +l.jam; });
+      var terpilih = S.proyek.filter(function (p) { return !q || p.nama.toLowerCase().indexOf(q) >= 0; });
+      var ringkas = terpilih.map(function (p) {
+        var baris = Object.keys(P[p.id] || {}).map(function (tid) {
+          var e = P[p.id][tid], t = tk[tid] || { nama: '(dihapus)', jabatan: '', gaji_harian: 0, tarif_lembur: 0 };
+          var uh = Math.round(e.hari * t.gaji_harian), ul = Math.round(e.jam * t.tarif_lembur);
+          return { t: t, hari: e.hari, jam: e.jam, uh: uh, ul: ul, total: uh + ul };
+        }).sort(function (a, b) { return a.t.nama.localeCompare(b.t.nama); });
+        var sum = baris.reduce(function (a, b) { a.hari += b.hari; a.jam += b.jam; a.uh += b.uh; a.ul += b.ul; a.total += b.total; return a; }, { hari: 0, jam: 0, uh: 0, ul: 0, total: 0 });
+        return { p: p, baris: baris, n: baris.length, sum: sum };
+      }).filter(function (x) { return x.n > 0 || terpilih.length === 1; });
+      var judulPeriode = fmtL(r.dari) + ' – ' + fmtL(r.sampai);
+      var catatan = '<p class="muted small" style="margin-top:10px">Upah dihitung dari gaji harian dan tarif lembur tukang saat ini. Jika seorang tukang bekerja di 2 proyek pada hari yang sama, gaji harian dibagi rata. Bonus dan potongan tidak ikut dihitung.</p>';
+      if (!terpilih.length) { S.rekapHtml = ''; box.innerHTML = '<p class="alert alert-bad">Proyek “' + esc(r.q) + '” tidak ditemukan.</p>'; return; }
+      if (terpilih.length === 1 || ringkas.length === 1 && q) {
+        var d = ringkas[0] || { p: terpilih[0], baris: [], n: 0, sum: { hari: 0, jam: 0, uh: 0, ul: 0, total: 0 } };
+        var tabel = '<table><thead><tr><th>No</th><th>Tukang</th><th>Jabatan</th><th class="n">Hari kerja</th><th class="n">Gaji harian</th><th class="n">Upah harian</th><th class="n">Jam lembur</th><th class="n">Tarif lembur</th><th class="n">Upah lembur</th><th class="n">Total</th></tr></thead><tbody>' +
+          (d.baris.map(function (b, i) { return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(b.t.nama) + '</b></td><td>' + esc(b.t.jabatan) + '</td><td class="n">' + hr(b.hari) + '</td><td class="n">' + rp(b.t.gaji_harian) + '</td><td class="n">' + rp(b.uh) + '</td><td class="n">' + jam(b.jam) + '</td><td class="n">' + rp(b.t.tarif_lembur) + '</td><td class="n">' + rp(b.ul) + '</td><td class="n"><b>' + rp(b.total) + '</b></td></tr>'; }).join('') || '<tr><td colspan="10" style="text-align:center">Tidak ada absensi pada rentang ini</td></tr>') +
+          '<tr class="total"><td colspan="3"><b>TOTAL</b></td><td class="n"><b>' + hr(d.sum.hari) + '</b></td><td></td><td class="n"><b>' + rp(d.sum.uh) + '</b></td><td class="n"><b>' + jam(d.sum.jam) + '</b></td><td></td><td class="n"><b>' + rp(d.sum.ul) + '</b></td><td class="n"><b>' + rp(d.sum.total) + '</b></td></tr></tbody></table>';
+        S.rekapHtml = kop('REKAP PROYEK', esc(d.p.nama) + '<br>' + judulPeriode) +
+          '<p style="margin-bottom:8px">Jumlah tukang: <b>' + d.n + ' orang</b> · Total hari kerja: <b>' + hr(d.sum.hari) + '</b> · Total upah: <b>' + rp(d.sum.total) + '</b></p><div class="doc">' + tabel + '</div>';
+        box.innerHTML = '<div class="bar"><h3 class="grow">' + esc(d.p.nama) + ' <span class="muted small" style="font-weight:500">· ' + judulPeriode + '</span></h3><button class="btn" data-a="cetak-rekap-proyek">Cetak rekap</button></div>' +
+          '<div class="sum"><div class="card"><b>' + d.n + ' tukang</b><span>jumlah tukang</span></div><div class="card"><b>' + hr(d.sum.hari) + '</b><span>total hari kerja</span></div><div class="card"><b>' + jam(d.sum.jam) + ' jam</b><span>total lembur</span></div><div class="card"><b>' + rp(d.sum.total) + '</b><span>total upah semua tukang</span></div></div>' +
+          '<div class="tbl-wrap">' + tabel.replace('<tr class="total">', '<tr style="background:var(--g0)">') + '</div>' + catatan;
+      } else {
+        var tot = ringkas.reduce(function (a, b) { a.n += b.n; a.hari += b.sum.hari; a.uh += b.sum.uh; a.ul += b.sum.ul; a.total += b.sum.total; return a; }, { n: 0, hari: 0, uh: 0, ul: 0, total: 0 });
+        var tb = '<table><thead><tr><th>Proyek</th><th class="n">Jumlah tukang</th><th class="n">Hari kerja</th><th class="n">Upah harian</th><th class="n">Upah lembur</th><th class="n">Total upah</th><th></th></tr></thead><tbody>' +
+          (ringkas.map(function (x) { return '<tr><td><b>' + esc(x.p.nama) + '</b></td><td class="n">' + x.n + '</td><td class="n">' + hr(x.sum.hari) + '</td><td class="n">' + rp(x.sum.uh) + '</td><td class="n">' + rp(x.sum.ul) + '</td><td class="n"><b>' + rp(x.sum.total) + '</b></td><td class="acts" style="border-bottom:0"><button class="btn btn-sm" data-a="rekap-detail" data-nama="' + esc(x.p.nama) + '">Detail</button></td></tr>'; }).join('') || '<tr><td colspan="7" style="text-align:center">Tidak ada absensi pada rentang ini</td></tr>') +
+          '<tr><td><b>TOTAL</b></td><td class="n"><b>' + tot.n + '</b></td><td class="n"><b>' + hr(tot.hari) + '</b></td><td class="n"><b>' + rp(tot.uh) + '</b></td><td class="n"><b>' + rp(tot.ul) + '</b></td><td class="n"><b>' + rp(tot.total) + '</b></td><td></td></tr></tbody></table>';
+        S.rekapHtml = kop('REKAP SEMUA PROYEK', judulPeriode) + '<div class="doc">' + tb.replace(/<td class="acts"[^>]*>.*?<\/td>/g, '').replace(/<th><\/th>/g, '').replace(/<td><\/td><\/tr><\/tbody>/, '</tr></tbody>').replace(/colspan="7"/, 'colspan="6"') + '</div>';
+        box.innerHTML = '<div class="bar"><h3 class="grow">Semua proyek <span class="muted small" style="font-weight:500">· ' + judulPeriode + '</span></h3><button class="btn" data-a="cetak-rekap-proyek">Cetak rekap</button></div>' +
+          '<p class="muted small" style="margin-bottom:10px">Jumlah tukang di baris TOTAL menjumlahkan tukang per proyek, jadi tukang yang bekerja di beberapa proyek terhitung di tiap proyek.</p>' +
+          '<div class="tbl-wrap">' + tb + '</div>' + catatan;
+      }
+    }).catch(function (e) { box.innerHTML = ''; fail(e); });
+  }
+
   /* ================= Pengaturan ================= */
   function dlgPengaturan() {
     dialog({ title: 'Pengaturan usaha', body: '<label class="field"><span>Nama usaha (kop cetakan)</span><input name="nama" value="' + esc(S.usaha.nama_usaha) + '" required></label><label class="field"><span>Alamat (opsional)</span><input name="alamat" value="' + esc(S.usaha.alamat_usaha) + '"></label>',
@@ -347,6 +426,10 @@
           '<tr><td colspan="9" align="right"><b>TOTAL</b></td><td align="right"><b>' + rp(tot) + '</b></td><td></td></tr></tbody></table>', true);
         break;
       }
+      case 'rekap-hitung':
+        S.rk.dari = $('#r-dari').value || S.rk.dari; S.rk.sampai = $('#r-sampai').value || S.rk.sampai; S.rk.q = $('#r-q').value; S.rk.ran = true; hitungRekap(); break;
+      case 'rekap-detail': S.rk.q = b.dataset.nama; $('#r-q').value = b.dataset.nama; hitungRekap(); window.scrollTo(0, 0); break;
+      case 'cetak-rekap-proyek': if (S.rekapHtml) cetak(S.rekapHtml, false); break;
       case 'cetak-laporan': if (S.laporanHtml) cetak(S.laporanHtml, true); break;
     }
   });
