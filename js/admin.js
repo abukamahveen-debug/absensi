@@ -37,6 +37,21 @@
       Promise.resolve().then(function () { return o.submit(new FormData(f)); }).then(function () { close(); }).catch(function (x) { err.textContent = x.message || 'Gagal'; err.classList.remove('hidden'); }).then(function () { okb.disabled = false; });
     };
   }
+  // kolom proyek yang dicari dengan mengetik (mengambil dari Data Proyek), bukan dropdown
+  function proyekField(list, selId) {
+    S.pjList = list;
+    var cur = list.filter(function (p) { return String(p.id) === String(selId); })[0];
+    return '<div class="field pj"><span>Proyek</span><input type="text" class="pj-q" autocomplete="off" spellcheck="false" placeholder="Ketik untuk mencari proyek" value="' + esc(cur ? cur.nama : '') + '">' +
+      '<input type="hidden" name="proyek" value="' + (cur ? cur.id : '') + '"><div class="pj-sugg" style="display:none;border:1.5px solid var(--line);border-radius:12px;margin-top:6px;max-height:190px;overflow:auto"></div></div>';
+  }
+  function pjRender(wrap, tampil, semua) {
+    var box = wrap.querySelector('.pj-sugg'); if (!tampil) { box.style.display = 'none'; return; }
+    var q = semua ? '' : wrap.querySelector('.pj-q').value.trim().toLowerCase();
+    var h = (S.pjList || []).filter(function (p) { return !q || p.nama.toLowerCase().indexOf(q) >= 0; }).slice(0, 30);
+    var st = 'display:block;width:100%;text-align:left;padding:11px 14px;border:0;border-bottom:1px solid var(--line);background:#fff;cursor:pointer;font-weight:500';
+    box.innerHTML = h.length ? h.map(function (p) { return '<button type="button" data-a="pj-pilih" data-id="' + p.id + '" data-nama="' + esc(p.nama) + '" style="' + st + '">' + esc(p.nama) + '</button>'; }).join('') : '<div class="muted small" style="padding:11px 14px">Proyek tidak ditemukan di data proyek</div>';
+    box.style.display = 'block';
+  }
   function selOpts(list, sel, blank) {
     return (blank ? '<option value="">' + blank + '</option>' : '') + list.map(function (x) { return '<option value="' + x.id + '"' + (String(x.id) === String(sel) ? ' selected' : '') + '>' + esc(x.nama) + '</option>'; }).join('');
   }
@@ -161,14 +176,15 @@
   function formTambah(tabel) {
     return '<label class="field"><span>Tukang</span><select name="tukang" required>' + selOpts(S.tukang, '', '— pilih —') + '</select></label>' +
       '<label class="field"><span>Tanggal</span><input type="date" name="tanggal" value="' + todayStr() + '" required></label>' +
-      '<label class="field"><span>Proyek</span><select name="proyek" required>' + selOpts(S.proyek.filter(function (p) { return p.aktif; }), '', '— pilih —') + '</select></label>' +
+      proyekField(S.proyek.filter(function (p) { return p.aktif; }), '') +
       (tabel === 'lembur' ? '<label class="field"><span>Jam lembur</span><input name="jam" type="number" min="0.5" max="12" step="0.5" required></label>' : '') +
       '<label class="field"><span>Kegiatan</span><textarea name="kegiatan" rows="2" maxlength="200" required></textarea></label>';
   }
   function simpanBaru(tabel) {
     return function (fd) {
       var v = { tukang_id: +fd.get('tukang'), tanggal: fd.get('tanggal'), proyek_id: +fd.get('proyek') };
-      if (!v.tukang_id || !v.tanggal || !v.proyek_id) throw new Error('Lengkapi semua isian');
+      if (!v.proyek_id) throw new Error('Pilih proyek dari daftar yang muncul saat mengetik');
+      if (!v.tukang_id || !v.tanggal) throw new Error('Lengkapi semua isian');
       v.kegiatan = String(fd.get('kegiatan')).trim(); if (v.kegiatan.length < 3) throw new Error('Kegiatan harus diisi');
       if (tabel === 'lembur') v.jam = +fd.get('jam');
       var q = tabel === 'lembur' ? sb.from('lembur').upsert(v, { onConflict: 'tukang_id,tanggal,proyek_id' }) : sb.from('absensi').insert(v);
@@ -183,11 +199,12 @@
     dialog({ title: 'Edit absensi', ok: 'Simpan perubahan',
       body: '<label class="field"><span>Tukang</span><select name="tukang" required>' + selOpts(tk, d.tid) + '</select></label>' +
         '<label class="field"><span>Tanggal</span><input type="date" name="tanggal" value="' + d.tgl + '" required></label>' +
-        '<label class="field"><span>Proyek</span><select name="proyek" required>' + selOpts(pr, d.pid) + '</select></label>' +
+        proyekField(pr, d.pid) +
         '<label class="field"><span>Kegiatan</span><textarea name="kegiatan" rows="3" maxlength="200">' + esc(d.keg || '') + '</textarea></label>',
       submit: function (fd) {
         var baru = { tukang_id: +fd.get('tukang'), tanggal: fd.get('tanggal'), proyek_id: +fd.get('proyek'), kegiatan: String(fd.get('kegiatan')).trim() };
-        if (!baru.tukang_id || !baru.tanggal || !baru.proyek_id) throw new Error('Lengkapi semua isian');
+        if (!baru.proyek_id) throw new Error('Pilih proyek dari daftar yang muncul saat mengetik');
+        if (!baru.tukang_id || !baru.tanggal) throw new Error('Lengkapi semua isian');
         var lama = { tukang_id: +d.tid, tanggal: d.tgl, proyek_id: +d.pid };
         var berubah = baru.tukang_id !== lama.tukang_id || baru.tanggal !== lama.tanggal || baru.proyek_id !== lama.proyek_id;
         return sb.from('absensi').update(baru).eq('id', d.id).then(function (r) {
@@ -479,6 +496,7 @@
       }
       case 'rekap-hitung':
         S.rk.dari = $('#r-dari').value || S.rk.dari; S.rk.sampai = $('#r-sampai').value || S.rk.sampai; S.rk.q = $('#r-q').value; S.rk.ran = true; hitungRekap(); break;
+      case 'pj-pilih': { var w = b.closest('.pj'); w.querySelector('.pj-q').value = b.dataset.nama; w.querySelector('[name=proyek]').value = b.dataset.id; pjRender(w, false); break; }
       case 'rekap-pilih': $('#r-q').value = b.dataset.nama; renderSugg(false); break;
       case 'rekap-detail': S.rk.q = b.dataset.nama; $('#r-q').value = b.dataset.nama; hitungRekap(); window.scrollTo(0, 0); break;
       case 'cetak-rekap-proyek': if (S.rekapHtml) cetak(S.rekapHtml, false); break;
@@ -488,9 +506,23 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && e.target.id === 'r-q') { e.preventDefault(); renderSugg(false); var t = document.querySelector('[data-a=rekap-hitung]'); if (t) t.click(); }
   });
-  document.addEventListener('input', function (e) { if (e.target.id === 'r-q') renderSugg(true); });
-  document.addEventListener('focusin', function (e) { if (e.target.id === 'r-q') renderSugg(true); });
-  document.addEventListener('click', function (e) { if (!e.target.closest('#r-sugg') && e.target.id !== 'r-q') renderSugg(false); });
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'r-q') renderSugg(true);
+    if (e.target.classList && e.target.classList.contains('pj-q')) {
+      var w = e.target.closest('.pj'), v = e.target.value.trim().toLowerCase();
+      var cocok = (S.pjList || []).filter(function (p) { return p.nama.toLowerCase() === v; })[0];
+      w.querySelector('[name=proyek]').value = cocok ? cocok.id : '';
+      pjRender(w, true);
+    }
+  });
+  document.addEventListener('focusin', function (e) {
+    if (e.target.id === 'r-q') renderSugg(true);
+    if (e.target.classList && e.target.classList.contains('pj-q')) { e.target.select(); pjRender(e.target.closest('.pj'), true, true); }
+  });
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('#r-sugg') && e.target.id !== 'r-q') renderSugg(false);
+    if (!e.target.closest('.pj')) document.querySelectorAll('.pj').forEach(function (w) { pjRender(w, false); });
+  });
   document.addEventListener('change', function (e) {
     var id = e.target.id;
     if (/^f-(dari|sampai|tukang|proyek)$/.test(id)) { bacaFilter(); go(S.tab); }
