@@ -326,8 +326,8 @@
     box.innerHTML = '<p class="muted center" style="padding:30px"><span class="spinner spinner-dark"></span></p>';
     var q = r.q.trim().toLowerCase();
     Promise.all([
-      semua(function () { return sb.from('absensi').select('id,tukang_id,tanggal,proyek_id').gte('tanggal', r.dari).lte('tanggal', r.sampai).order('id'); }),
-      semua(function () { return sb.from('lembur').select('id,tukang_id,tanggal,proyek_id,jam').gte('tanggal', r.dari).lte('tanggal', r.sampai).order('id'); }),
+      semua(function () { return sb.from('absensi').select('id,tukang_id,tanggal,proyek_id,kegiatan').gte('tanggal', r.dari).lte('tanggal', r.sampai).order('id'); }),
+      semua(function () { return sb.from('lembur').select('id,tukang_id,tanggal,proyek_id,jam,kegiatan').gte('tanggal', r.dari).lte('tanggal', r.sampai).order('id'); }),
       semua(function () { return sb.from('tukang').select('id,nama,jabatan,gaji_harian,tarif_lembur').order('id'); })
     ]).then(function (x) {
       var abs = x[0], lem = x[1], tk = {};
@@ -339,6 +339,11 @@
       function ent(pid, tid) { var p = P[pid] = P[pid] || {}; return p[tid] = p[tid] || { hari: 0, jam: 0 }; }
       abs.forEach(function (a) { ent(a.proyek_id, a.tukang_id).hari += 1 / Object.keys(jmlProyek[a.tukang_id + '|' + a.tanggal]).length; });
       lem.forEach(function (l) { ent(l.proyek_id, l.tukang_id).jam += +l.jam; });
+      // rincian per tanggal: siapa mengerjakan apa
+      var R = {};
+      function rr(pid, tid, tgl) { var m = R[pid] = R[pid] || {}, k = tgl + '|' + tid; return m[k] = m[k] || { tgl: tgl, tid: tid, keg: '', jam: 0, kegL: '' }; }
+      abs.forEach(function (a) { rr(a.proyek_id, a.tukang_id, a.tanggal).keg = a.kegiatan || ''; });
+      lem.forEach(function (l) { var e = rr(l.proyek_id, l.tukang_id, l.tanggal); e.jam += +l.jam; e.kegL = l.kegiatan || ''; });
       var terpilih = S.proyek.filter(function (p) { return !q || p.nama.toLowerCase().indexOf(q) >= 0; });
       var ringkas = terpilih.map(function (p) {
         var baris = Object.keys(P[p.id] || {}).map(function (tid) {
@@ -357,11 +362,18 @@
         var tabel = '<table><thead><tr><th>No</th><th>Tukang</th><th>Jabatan</th><th class="n">Hari kerja</th><th class="n">Gaji harian</th><th class="n">Upah harian</th><th class="n">Jam lembur</th><th class="n">Tarif lembur</th><th class="n">Upah lembur</th><th class="n">Total</th></tr></thead><tbody>' +
           (d.baris.map(function (b, i) { return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(b.t.nama) + '</b></td><td>' + esc(b.t.jabatan) + '</td><td class="n">' + hr(b.hari) + '</td><td class="n">' + rp(b.t.gaji_harian) + '</td><td class="n">' + rp(b.uh) + '</td><td class="n">' + jam(b.jam) + '</td><td class="n">' + rp(b.t.tarif_lembur) + '</td><td class="n">' + rp(b.ul) + '</td><td class="n"><b>' + rp(b.total) + '</b></td></tr>'; }).join('') || '<tr><td colspan="10" style="text-align:center">Tidak ada absensi pada rentang ini</td></tr>') +
           '<tr class="total"><td colspan="3"><b>TOTAL</b></td><td class="n"><b>' + hr(d.sum.hari) + '</b></td><td></td><td class="n"><b>' + rp(d.sum.uh) + '</b></td><td class="n"><b>' + jam(d.sum.jam) + '</b></td><td></td><td class="n"><b>' + rp(d.sum.ul) + '</b></td><td class="n"><b>' + rp(d.sum.total) + '</b></td></tr></tbody></table>';
+        var namaTk = function (id) { return (tk[id] || { nama: '(dihapus)' }).nama; };
+        var rows = Object.keys(R[d.p.id] || {}).map(function (k) { return R[d.p.id][k]; }).sort(function (a, b) { return a.tgl < b.tgl ? -1 : a.tgl > b.tgl ? 1 : namaTk(a.tid).localeCompare(namaTk(b.tid)); });
+        var rincian = '<table><thead><tr><th style="width:34px">No</th><th>Tanggal</th><th>Tukang</th><th>Kegiatan</th><th class="n">Lembur</th></tr></thead><tbody>' +
+          (rows.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + fmt(x.tgl) + '</td><td><b>' + esc(namaTk(x.tid)) + '</b></td><td style="white-space:normal;min-width:220px">' + esc(x.keg) + (x.kegL ? '<br><i>Lembur: ' + esc(x.kegL) + '</i>' : '') + '</td><td class="n">' + (x.jam ? jam(x.jam) + ' jam' : '-') + '</td></tr>'; }).join('') || '<tr><td colspan="5" style="text-align:center">Tidak ada data</td></tr>') + '</tbody></table>';
+        var daftarNama = d.baris.map(function (b) { return esc(b.t.nama); }).join(', ');
         S.rekapHtml = kop('REKAP PROYEK', esc(d.p.nama) + '<br>' + judulPeriode) +
-          '<p style="margin-bottom:8px">Jumlah tukang: <b>' + d.n + ' orang</b> · Total hari kerja: <b>' + hr(d.sum.hari) + '</b> · Total upah: <b>' + rp(d.sum.total) + '</b></p><div class="doc">' + tabel + '</div>';
+          '<p style="margin-bottom:8px">Jumlah tukang: <b>' + d.n + ' orang</b>' + (daftarNama ? ' (' + daftarNama + ')' : '') + ' · Total hari kerja: <b>' + hr(d.sum.hari) + '</b> · Total upah: <b>' + rp(d.sum.total) + '</b></p><div class="doc">' + tabel + '<p class="sub">Rincian per tanggal</p>' + rincian + '</div>';
         box.innerHTML = '<div class="bar"><h3 class="grow">' + esc(d.p.nama) + ' <span class="muted small" style="font-weight:500">· ' + judulPeriode + '</span></h3><button class="btn" data-a="cetak-rekap-proyek">Cetak rekap</button></div>' +
           '<div class="sum"><div class="card"><b>' + d.n + ' tukang</b><span>jumlah tukang</span></div><div class="card"><b>' + hr(d.sum.hari) + '</b><span>total hari kerja</span></div><div class="card"><b>' + jam(d.sum.jam) + ' jam</b><span>total lembur</span></div><div class="card"><b>' + rp(d.sum.total) + '</b><span>total upah semua tukang</span></div></div>' +
-          '<div class="tbl-wrap">' + tabel.replace('<tr class="total">', '<tr style="background:var(--g0)">') + '</div>' + catatan;
+          '<p class="muted small" style="margin-bottom:10px">Dikerjakan oleh: <b style="color:var(--ink)">' + (daftarNama || '-') + '</b></p>' +
+          '<h3 style="margin:0 0 8px">Upah per tukang</h3><div class="tbl-wrap">' + tabel.replace('<tr class="total">', '<tr style="background:var(--g0)">') + '</div>' + catatan +
+          '<h3 style="margin:22px 0 8px">Rincian per tanggal</h3><div class="tbl-wrap">' + rincian + '</div>';
       } else {
         var tot = ringkas.reduce(function (a, b) { a.n += b.n; a.hari += b.sum.hari; a.uh += b.sum.uh; a.ul += b.sum.ul; a.total += b.sum.total; return a; }, { n: 0, hari: 0, uh: 0, ul: 0, total: 0 });
         var tb = '<table><thead><tr><th>Proyek</th><th class="n">Jumlah tukang</th><th class="n">Hari kerja</th><th class="n">Upah harian</th><th class="n">Upah lembur</th><th class="n">Total upah</th><th></th></tr></thead><tbody>' +
