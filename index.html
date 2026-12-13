@@ -3,11 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Absensi Harian Ecolum</title>
+  <title>Absensi Tukang · PT. Ecolum Pandu Aluvia</title>
   <meta name="theme-color" content="#1b2e24">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Absensi">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -20,17 +23,17 @@
   <main id="v-login" class="login hidden">
     <div class="login-card">
       <img class="login-logo" src="assets/logo.png" alt="PT. Ecolum Pandu Aluvia">
-      <h1>Absensi Harian</h1>
-      <p class="muted">Ketik nama Anda sesuai data, lalu tekan Masuk.</p>
+      <h1>Absensi Tukang</h1>
+      <p class="muted">Ketik nama Anda sesuai data tukang, lalu tekan Masuk.</p>
       <form id="f-login" novalidate>
-        <label class="field"><span>Nama</span>
+        <label class="field"><span>Nama Tukang</span>
           <input id="in-nama" type="text" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="contoh: Budi Santoso" required>
         </label>
         <p id="login-err" class="alert alert-bad hidden" role="alert"></p>
         <button id="btn-login" class="btn btn-primary btn-lg btn-block" type="submit">Masuk</button>
       </form>
     </div>
-    <p class="login-foot">© Ecolum Pandu Aluvia</p>
+    <p class="login-foot">© PT. Ecolum Pandu Aluvia</p>
   </main>
 
   <!-- APLIKASI -->
@@ -51,6 +54,7 @@
     </nav>
   </div>
 
+  <script>if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });</script>
   <script src="js/config.js"></script>
   <script src="js/tukang.js"></script>
 </body>
